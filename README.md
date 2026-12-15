@@ -58,6 +58,13 @@ none of its own error counters disagreeing. Ten minutes of simultaneous
 errors and no TEI-flagged packets. Neither kernel logged a warning, oops or
 refcount complaint at any point.
 
+Also working on one Freenet TV stick (DE; USB product string `USBDONGLE`) with
+Linux 7.2.15: six German DVB-T2 muxes. The 17 free-to-air public services decode
+as HEVC 1080p50 and five free teleshopping services as 960×540p50, with no
+continuity errors and no TEI in short captures of each. That stick showed three
+behaviours that are not described above: see Quirks 8–10 in
+[How it works](docs/how-it-works.md).
+
 ## What does not work, or is untested
 
 - **Multi-PLP DVB-T2 is untested.** Single-PLP muxes work. Every mux reachable
@@ -89,8 +96,17 @@ refcount complaint at any point.
 - Suspend/resume: v0.2.0 adds suspend support. It has been tested with the kernel's
   `pm_test=devices` mode, which suspends and resumes every device without
   putting the machine to sleep. Both sticks kept their adapter numbers, and
-  open streams carried on within a second of resume. A real sleep has not been
-  tried.
+  open streams carried on within a second of resume.
+  **A real sleep has since been tried, on a Freenet TV stick (DE), and the stick
+  does not survive it.** Afterwards every status read is answered 40 s late with
+  zero signal and every tune 80 s late with a failure code, until the stick is
+  reset. The session itself is intact. See Quirk 10.
+- **Before the first tune, nothing answers; after the lock, the previous mux
+  keeps coming for about 3 s.** Both on the same Freenet TV stick, both
+  reproducible, neither investigated to the bottom. A program that polls the
+  status before it tunes, or reads tables as soon as the frontend reports a
+  lock, gets the wrong answer. See Quirks 8 and 9. `w_scan_cpp` reports that
+  stick as `not usable`; whether these quirks are the reason was not examined.
 - Not yet submitted to `linux-media`; this is an out-of-tree module.
 
 ## Installing
