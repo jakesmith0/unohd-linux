@@ -167,6 +167,113 @@ The driver sends a `GSTA` status read once a minute when nothing else has gone
 out. It is the same read a tuned adapter makes constantly, so a streaming
 adapter adds no traffic at all.
 
+## Quirks 8–10 — seen on one Freenet TV stick (DE)
+
+These three were measured on a single stick bought as the German Freenet TV
+stick: USB product string `USBDONGLE`, `bcdDevice` 1.00, on Linux 7.2.15 with
+German DVB-T2. The `lsusb` example in the README shows `SMIT CI Device`; the
+stick in issue #1 also says `USBDONGLE`, so the product string does not by
+itself tell the variants apart. One stick is not a pattern, which is why they
+stand apart here rather than being folded into the numbered quirks above.
+
+### Quirk 8 — nothing answers until the first tune
+
+**Measured.** Across four sessions the host sent nothing but status reads after
+the SAS handshake — the first one between 3 s and two minutes after
+registration. All of them ran into the driver's 2 s timeout but one, which was
+answered after 462 ms. In the next session the first command was a tune, and
+from then on status reads came back, typically in 160–200 ms, for the 56
+minutes until the stick was unplugged.
+
+A freshly plugged stick that is only polled therefore looks dead: every
+`FE_READ_STATUS` times out.
+
+**Unknown:** whether the module is waiting for the tune specifically, or for any
+command, and whether the driver's keepalive would be answered on a never-tuned
+stick. The idle soak in the write-up used sticks that had already been tuned.
+
+### Quirk 9 — after the lock, the previous mux keeps coming
+
+**Measured.** Six retunes in a row, each followed by five PAT reads. Lock was
+reported after 0.8–1.1 s. At +2.6 s, three of the six still delivered the PAT
+of the mux tuned before; from the second read on (4.2–4.6 s), all six carried
+the new one. In two further runs, each the first read after a channel scan, the
+old PAT was still the only one in a window that ended six to eight seconds
+after the tune; the next tune was fine.
+
+A scanner that waits for `FE_HAS_LOCK` and then reads tables may be reading the
+previous channel. On this stick one such run attributed most muxes' services to
+the channel tuned before them, and dumps taken the same way hold the PAT and
+SDT of one mux and no PMT at all. Waiting 4 s after the lock fixed both.
+
+**Unknown:** whether the demodulator or the CI module holds the old stream, and
+whether the time is fixed or depends on the mux.
+
+### Quirk 10 — after a real system sleep, every command waits for a timeout
+
+**Measured with a `dyndbg` trace, after a sleep of 6 min 48 s and again after
+one of 11 h, with the same result both times.**
+
+After the 11 h sleep no program was running, so the driver's keepalive is the
+only traffic. Every reply comes 40.0 s after its command:
+
+```
+19:58:01 -> status read    <- status lock=1 strength=98 quality=100
+                           (S3 from 19:58:55 to 07:07:48)
+07:08:49 -> status read
+07:09:29 <- status lock=0 strength=0 quality=0
+07:09:55 -> status read
+07:10:35 <- status lock=0 strength=0 quality=0
+```
+
+Eleven keepalives that morning, each answered 40.0 s after it was sent, where
+before the sleep the same read took 0.2 s. A status read sent while another is
+still being answered gets its reply 40 s after the first one comes back:
+commands are served one at a time.
+
+A tune takes 80 s and ends in a failure code. After the 6 min 48 s sleep, the
+first tune 16 s after resume:
+
+```
+19:03:51.03 tune 482 MHz
+19:03:56.88 status read
+19:03:58.93 tune 482 MHz
+19:04:05.08 status read
+19:04:07.12 tune 482 MHz
+19:05:11.78 <- tuner_lock result=33554432            80.75 s after the first tune
+19:06:31.79 <- tuner_lock result=33554432            80.02 s later
+19:07:11.81 <- status lock=0 strength=0 quality=0    40.02 s later
+19:08:31.83 <- tuner_lock result=33554432            80.02 s later
+```
+
+No transport stream arrives. Before the sleep, that tune had been answered in
+0.8 s with `result=0`. A single tune sent after the 11 h sleep, with nothing
+else pending, was answered the same way: 80.02 s after the module came free,
+with `result=33554432`.
+
+On resume the kernel reset `usb 1-6` and `usb 1-7` but not the stick, so
+`unohd_resume()` ran and the driver kept its session — and the session is
+intact: the replies come back on it. So this is not Quirk 7. The CI controller
+still answers; what takes 40 s or 80 s is whatever it does to carry out a
+status read or a tune. That it is the demodulator which no longer responds is
+my reading, not something the trace shows.
+
+From the frontend's side this is invisible except as silence: every command
+runs into the driver's 2 s or 5 s timeout, no lock is ever reported, and three
+queued tunes keep the module busy for minutes.
+
+**Recovery.** Replugging restores it, measured. So does `unbind`/`bind` of the
+interface: after the 11 h sleep the stick had been like this for 37 minutes,
+and after `bind` the driver reset it as at a replug, the session came up, and
+the first tune locked in 0.84 s.
+
+**The LED.** With the driver attached it blinks red at about 2 Hz. After both
+resumes it was green, and turned red again 1½ min after the short sleep and
+7½ min after the long one, with the stick still not receiving.
+
+**Unknown:** what the module waits for, and what `33554432` means. 17 s of S3
+did not do it: the stick answered normally afterwards.
+
 ## Lifecycle: the last close of `frontend0` frees the driver's state
 
 `dvb_register_frontend()` deliberately leaves the frontend's reference count at
